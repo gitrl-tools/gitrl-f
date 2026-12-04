@@ -626,6 +626,7 @@ public static int main(string[] args)
 	Test.add_func("/gitrlf/ui/history-activity/a-column-unticked-in-the-title-menu-stays-hidden", test_a_column_unticked_in_the_title_menu_stays_hidden);
 	Test.add_func("/gitrlf/ui/history-activity/a-column-widened-by-its-title-keeps-its-width", test_a_column_widened_by_its_title_keeps_its_width);
 	Test.add_func("/gitrlf/ui/history-activity/a-crossing-line-keeps-2-px-clear-of-the-letters", test_a_crossing_line_keeps_2_px_clear_of_the_letters);
+	Test.add_func("/gitrlf/ui/history-activity/a-crossing-line-shows-between-stacked-labels", test_a_crossing_line_shows_between_stacked_labels);
 	Test.add_func("/gitrlf/ui/history-activity/a-double-click-on-a-border-fits-the-column-to-its-left", test_a_double_click_on_a_border_fits_the_column_to_its_left);
 	Test.add_func("/gitrlf/ui/history-activity/a-double-click-on-a-border-shows-the-whole-text-under-a-theme-that-pads-cells", test_a_double_click_on_a_border_shows_the_whole_text_under_a_theme_that_pads_cells);
 	Test.add_func("/gitrlf/ui/history-activity/a-double-click-on-a-title-edge-keeps-the-titles-in-line", test_a_double_click_on_a_title_edge_keeps_the_titles_in_line);
@@ -1721,6 +1722,64 @@ private static void test_a_crossing_line_keeps_2_px_clear_of_the_letters()
 
 		assert_cmpint(lit, CompareOperator.GT, 0);
 		assert_cmpint(broken, CompareOperator.GT, 0);
+
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_crossing_line_shows_between_stacked_labels()
+{
+	try
+	{
+		var repo = Repo.create();
+		repo.commit("first");
+		repo.commit("one");
+		repo.branch("feature-one-long-name");
+		repo.commit("two");
+		repo.branch("feature-two-long-name");
+		repo.git({"checkout", "--quiet", "-b", "side", "master~2"});
+		repo.commit("side one", "side");
+		repo.checkout("master");
+		repo.commit("main three");
+
+		var window = opened(repo, {"refs/heads/master", "refs/heads/side", "refs/heads/feature-one-long-name", "refs/heads/feature-two-long-name"});
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "main three,side one,two,one,first");
+		assert_cmpuint(lane_of(window, "side one"), CompareOperator.EQ, 1);
+
+		var row = row_of(window, "two");
+		var upper = row_box(window, row);
+		var lower = row_box(window, row_of(window, "one"));
+		var lanes = window.history.paned.renderer_subject;
+		var x = upper.x + (int)lanes.lane_centre(window.history.rows()[row], 1);
+		var hex = line_hex(window, "side one");
+		var surface = drawn(window.history.paned.commit_list_view);
+		int first;
+		int last;
+		var lit = 0;
+
+		label_span(window, row, "feature-two-long-name", out first, out last);
+
+		assert_cmpint(upper.x + first, CompareOperator.LT, x);
+		assert_cmpint(upper.x + last, CompareOperator.GT, x);
+
+		for (var j = upper.y + upper.height - 2; j < lower.y + 2; j++)
+		{
+			for (var i = x - 1; i <= x + 1; i++)
+			{
+				if ("%06x".printf(*(uint32*)pixel_at(surface, i, j) & 0xffffff) == hex)
+				{
+					lit++;
+				}
+			}
+		}
+
+		assert_cmpint(lit, CompareOperator.GT, 0);
 
 		window.destroy();
 		repo.remove();

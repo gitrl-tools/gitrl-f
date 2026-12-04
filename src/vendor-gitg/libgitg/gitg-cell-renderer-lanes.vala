@@ -443,6 +443,7 @@ namespace Gitg
 		                           Gtk.CellRendererState flags)
 		{
 			context.set_operator(Cairo.Operator.DEST_OUT);
+			draw_labels(context, widget, area);
 
 			for (var dy = -CLEARANCE; dy <= CLEARANCE; dy++)
 			{
@@ -450,7 +451,6 @@ namespace Gitg
 				{
 					context.save();
 					context.translate(dx, dy);
-					draw_labels(context, widget, area);
 					base.render(context, widget, text_area, text_cell_area,
 					            flags);
 					context.restore();
