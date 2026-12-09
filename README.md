@@ -33,6 +33,7 @@ Somewhere in the history is the commit you want: the one that added a function, 
 - **Open diff in difftool**, for one commit, several commits, or one file
 - **Browse files at this commit** in the file manager
 - **Hide line** unticks the line of the commit and the lines that split off it
+- **Collapse** hides the straight run of commits under a branch label, and **Collapse all** does so for every run
 
 **Right-click on a ref**
 - **Go to where it splits from** another ref (`git merge-base`)

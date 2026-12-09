@@ -217,6 +217,19 @@ its Show link ticks them all again. A right click on a hidden ref in the
 panel offers Show line, which ticks the refs of that line again. A ref
 that you tick by hand leaves its hidden line. The hidden lines are kept
 with the ticks of the repository.
+.SH COLLAPSED RUNS
+A run is the commits right below a commit with a label that form one
+straight line. Each commit of a run has one parent, one child in the list
+and no label of its own. A commit where another line splits off or joins
+ends the run. A right click on a commit with a run offers Collapse, with
+the number of commits in the run. The run is then hidden, and the commit
+with the label shows a hollow dot and the number of hidden commits after
+its subject. Expand shows the run again. Collapse all and Expand all act
+on every run in the list. A jump to a hidden commit expands its run. While
+a search or the history of lines is on, every run shows, and the runs
+collapse again when it is lifted. The
+collapsed runs are kept per repository, until the branch moves to another
+commit.
 .SH THE HISTORY OF LINES
 A right click on a line of the diff, or on lines that you selected, offers
 Show history of this line or Show history of the selected lines. The list

@@ -184,6 +184,9 @@ public static int main(string[] args)
 	Test.add_func("/gitrlf/history/a-folded-checked-out-line-is-blue-on-both-sides-of-the-fold", test_a_folded_checked_out_line_is_blue_on_both_sides_of_the_fold);
 	Test.add_func("/gitrlf/history/a-hidden-line-split-off-another-takes-only-its-own-commits", test_a_hidden_line_split_off_another_takes_only_its_own_commits);
 	Test.add_func("/gitrlf/history/a-hidden-line-takes-the-lines-that-split-off-it", test_a_hidden_line_takes_the_lines_that_split_off_it);
+	Test.add_func("/gitrlf/history/a-label-ends-a-run-and-starts-the-next", test_a_label_ends_a_run_and_starts_the_next);
+	Test.add_func("/gitrlf/history/a-merge-ends-a-run", test_a_merge_ends_a_run);
+	Test.add_func("/gitrlf/history/a-run-ends-where-a-line-splits-off", test_a_run_ends_where_a_line_splits_off);
 	Test.add_func("/gitrlf/history/a-line-colour-that-changes-is-kept-for-its-branch", test_a_line_colour_that_changes_is_kept_for_its_branch);
 	Test.add_func("/gitrlf/history/a-line-with-no-branch-does-not-share-a-colour-with-a-line-it-joins", test_a_line_with_no_branch_does_not_share_a_colour_with_a_line_it_joins);
 	Test.add_func("/gitrlf/history/a-line-with-no-branch-does-not-share-a-colour-with-the-line-beside-it", test_a_line_with_no_branch_does_not_share_a_colour_with_the_line_beside_it);
@@ -253,6 +256,36 @@ private static Opened open(File path, bool topological = false) throws Error
 	opened.history = new Gitrlf.History(opened.repository, opened.refs, topological);
 
 	return opened;
+}
+
+private static string runs(Opened opened, string[] shorts)
+{
+	var rows = coloured(opened, shorts);
+	var labelled = Gitrlf.History.id_set();
+
+	labelled.add_all_array(tips(opened, shorts));
+
+	var found = opened.history.runs(rows, labelled);
+	var parts = new string[0];
+
+	foreach (var commit in rows)
+	{
+		if (!found.has_key(commit.get_id()))
+		{
+			continue;
+		}
+
+		var names = new string[0];
+
+		foreach (var id in found[commit.get_id()])
+		{
+			names += opened.history.lookup(id).get_subject();
+		}
+
+		parts += commit.get_subject() + ":" + string.joinv(",", names);
+	}
+
+	return string.joinv(";", parts);
 }
 
 private static string subjects(Gitg.Commit[] rows)
@@ -483,6 +516,74 @@ private static void test_a_hidden_line_takes_the_lines_that_split_off_it()
 		assert_cmpstr(line_subjects(opened, "tools"), CompareOperator.EQ, whole);
 		assert_cmpstr(line_subjects(opened, "pipeline"), CompareOperator.EQ, whole);
 		assert_cmpstr(line_subjects(opened, "solver"), CompareOperator.EQ, whole);
+
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_label_ends_a_run_and_starts_the_next()
+{
+	try
+	{
+		var repo = Repo.create();
+		repo.commit("one");
+		repo.commit("two");
+		repo.branch("low");
+		repo.commit("three");
+		repo.commit("four");
+		repo.commit("five");
+
+		assert_cmpstr(runs(open(repo.path), {"master", "low"}), CompareOperator.EQ, "five:four,three;two:one");
+
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_merge_ends_a_run()
+{
+	try
+	{
+		var repo = Repo.create();
+		repo.commit("one");
+		repo.git({"checkout", "--quiet", "-b", "fix"});
+		repo.commit("fix one", "fix");
+		repo.checkout("master");
+		repo.commit("two");
+		repo.merge("fix");
+		repo.commit("three");
+
+		assert_cmpstr(runs(open(repo.path), {"master", "fix"}), CompareOperator.EQ, "");
+
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_run_ends_where_a_line_splits_off()
+{
+	try
+	{
+		var repo = Repo.create();
+		repo.commit("one");
+		repo.commit("two");
+		repo.git({"checkout", "--quiet", "-b", "side"});
+		repo.commit("side one", "side");
+		repo.checkout("master");
+		repo.commit("three");
+		repo.commit("four");
+
+		assert_cmpstr(runs(open(repo.path), {"master", "side"}), CompareOperator.EQ, "four:three");
 
 		repo.remove();
 	}

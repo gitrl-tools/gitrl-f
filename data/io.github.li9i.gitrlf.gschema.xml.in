@@ -190,6 +190,9 @@
     <key name="branch-colours" type="a{sv}">
       <default>{}</default>
     </key>
+    <key name="collapsed-runs" type="a{sv}">
+      <default>{}</default>
+    </key>
     <key name="column-order" type="as">
       <default>[]</default>
     </key>

@@ -47,6 +47,7 @@ private const string[] KEYS = {
 	"preferences.interface|use-default-font|true",
 	"preferences.interface|use-gravatar|false",
 	"state.history|branch-colours|{}",
+	"state.history|collapsed-runs|{}",
 	"state.history|column-order|[]",
 	"state.history|column-widths|{}",
 	"state.history|hidden-columns|[]",

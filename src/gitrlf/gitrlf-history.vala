@@ -962,6 +962,56 @@ public class History : Object
 		return records;
 	}
 
+	public Gee.Map<Ggit.OId, Gee.List<Ggit.OId>> runs(Gitg.Commit[] rows, Gee.Set<Ggit.OId> labelled)
+	{
+		var at = new int[rows.length];
+		var row = new int[d_commits.length];
+		var children = new int[d_commits.length];
+		var found = id_map<Gee.List<Ggit.OId>>();
+
+		for (var i = 0; i < rows.length; i++)
+		{
+			at[i] = d_index[rows[i].get_id()];
+			row[at[i]] = i + 1;
+
+			foreach (var parent in parents_at(at[i]))
+			{
+				children[parent]++;
+			}
+		}
+
+		foreach (var tip in labelled)
+		{
+			if (!d_index.has_key(tip) || row[d_index[tip]] == 0)
+			{
+				continue;
+			}
+
+			var run = new Gee.ArrayList<Ggit.OId>();
+
+			for (var j = row[d_index[tip]] - 1; j + 1 < rows.length; j++)
+			{
+				var parents = parents_at(at[j]);
+				var next = at[j + 1];
+
+				if (parents.length != 1 || parents[0] != next || children[next] != 1
+				    || parents_at(next).length > 1 || labelled.contains(rows[j + 1].get_id()))
+				{
+					break;
+				}
+
+				run.add(rows[j + 1].get_id());
+			}
+
+			if (!run.is_empty)
+			{
+				found[tip] = run;
+			}
+		}
+
+		return found;
+	}
+
 	public static Subprocess spawn_git(File directory, string[] arguments, bool input) throws Error
 	{
 		string[] argv = { "git" };

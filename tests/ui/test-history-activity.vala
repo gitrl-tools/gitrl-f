@@ -184,6 +184,32 @@ private static string column_titles(Gitrlf.Window window)
 	return string.joinv(",", titles);
 }
 
+private static Repo collapse_repo() throws Error
+{
+	var repo = Repo.create();
+
+	repo.commit("one");
+	repo.commit("two");
+	repo.branch("low");
+	repo.commit("three");
+	repo.commit("four");
+	repo.commit("five");
+
+	return repo;
+}
+
+private static void collapse_item(Gitrlf.Window window, string subject, string caption)
+{
+	right_click(window, row_of(window, subject), 0, 200);
+
+	var item = menu_item(caption);
+
+	assert_nonnull(item);
+	item.activate();
+	((Gtk.Menu)item.get_parent()).popdown();
+	settle(300);
+}
+
 private static void commit_two_files(Repo repo, string subject) throws Error
 {
 	FileUtils.set_contents(repo.path.get_child("c").get_path(), subject + "\n");
@@ -618,6 +644,11 @@ public static int main(string[] args)
 	Test.add_func("/gitrlf/ui/history-activity/a-bend-keeps-the-colour-of-the-line-it-leaves", test_a_bend_keeps_the_colour_of_the_line_it_leaves);
 	Test.add_func("/gitrlf/ui/history-activity/a-branch-keeps-its-colour-after-a-checkout-and-a-restart", test_a_branch_keeps_its_colour_after_a_checkout_and_a_restart);
 	Test.add_func("/gitrlf/ui/history-activity/a-branch-keeps-the-colour-it-took-to-part-from-a-close-line", test_a_branch_keeps_the_colour_it_took_to_part_from_a_close_line);
+	Test.add_func("/gitrlf/ui/history-activity/a-collapsed-run-is-kept-when-the-repository-opens-again", test_a_collapsed_run_is_kept_when_the_repository_opens_again);
+	Test.add_func("/gitrlf/ui/history-activity/a-collapsed-run-shows-only-its-tip-until-it-expands", test_a_collapsed_run_shows_only_its_tip_until_it_expands);
+	Test.add_func("/gitrlf/ui/history-activity/a-collapsed-tip-keeps-its-count-when-its-subject-is-cut", test_a_collapsed_tip_keeps_its_count_when_its_subject_is_cut);
+	Test.add_func("/gitrlf/ui/history-activity/a-collapsed-run-opens-while-a-search-is-on", test_a_collapsed_run_opens_while_a_search_is_on);
+	Test.add_func("/gitrlf/ui/history-activity/a-collapsed-tip-draws-a-ring-and-counts-its-hidden-commits", test_a_collapsed_tip_draws_a_ring_and_counts_its_hidden_commits);
 	Test.add_func("/gitrlf/ui/history-activity/a-column-dragged-by-its-title-keeps-its-place", test_a_column_dragged_by_its_title_keeps_its_place);
 	Test.add_func("/gitrlf/ui/history-activity/a-column-edge-pushes-the-columns-after-it-past-the-list-edge", test_a_column_edge_pushes_the_columns_after_it_past_the_list_edge);
 	Test.add_func("/gitrlf/ui/history-activity/a-column-edge-slides-the-columns-after-it", test_a_column_edge_slides_the_columns_after_it);
@@ -656,6 +687,7 @@ public static int main(string[] args)
 	Test.add_func("/gitrlf/ui/history-activity/bytes-that-are-not-utf8-show-as-replacements", test_bytes_that_are_not_utf8_show_as_replacements);
 	Test.add_func("/gitrlf/ui/history-activity/changes-rows-colour-their-lines-until-picked", test_changes_rows_colour_their_lines_until_picked);
 	Test.add_func("/gitrlf/ui/history-activity/choosing-a-set-of-line-colours-recolours-the-lines", test_choosing_a_set_of_line_colours_recolours_the_lines);
+	Test.add_func("/gitrlf/ui/history-activity/collapse-all-folds-every-run-and-expand-all-opens-them", test_collapse_all_folds_every_run_and_expand_all_opens_them);
 	Test.add_func("/gitrlf/ui/history-activity/changes-rows-hide-a-count-with-no-room-in-the-lines-column", test_changes_rows_hide_a_count_with_no_room_in_the_lines_column);
 	Test.add_func("/gitrlf/ui/history-activity/changes-rows-hide-the-parts-of-hidden-columns", test_changes_rows_hide_the_parts_of_hidden_columns);
 	Test.add_func("/gitrlf/ui/history-activity/changes-rows-set-their-label-in-the-subject-column", test_changes_rows_set_their_label_in_the_subject_column);
@@ -1404,6 +1436,211 @@ private static void test_a_branch_keeps_the_colour_it_took_to_part_from_a_close_
 
 		window.destroy();
 		state.reset("branch-colours");
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_collapsed_run_is_kept_when_the_repository_opens_again()
+{
+	try
+	{
+		var state = new Settings(Gitrlf.Config.APPLICATION_ID + ".state.history");
+		var repo = collapse_repo();
+		var location = Gitrlf.Application.discover_repository(repo.path);
+		var window = new Gitrlf.Window(application());
+
+		window.open_repository(location, null, {}, repo.path);
+		window.show();
+		drain();
+
+		collapse_item(window, "five", "Collapse 2 commits");
+		window.destroy();
+
+		window = new Gitrlf.Window(application());
+		window.open_repository(location, null, {}, repo.path);
+		window.show();
+		drain();
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,two,one");
+
+		window.destroy();
+		repo.commit("six");
+
+		window = new Gitrlf.Window(application());
+		window.open_repository(location, null, {}, repo.path);
+		window.show();
+		drain();
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "six,five,four,three,two,one");
+
+		state.reset("ticks");
+		state.reset("collapsed-runs");
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_collapsed_run_opens_while_a_search_is_on()
+{
+	try
+	{
+		var repo = collapse_repo();
+		var window = opened(repo, {"refs/heads/master", "refs/heads/low"});
+		var history = window.history;
+		var whole = "five,four,three,two,one";
+
+		collapse_item(window, "five", "Collapse 2 commits");
+		history.search_visible = true;
+		history.search_field.text = "three";
+		history.search_field.activate();
+		settle(400);
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, whole);
+		assert_cmpstr(history.search_count, CompareOperator.EQ, "1 match");
+
+		history.search_field.text = "";
+		history.search_field.activate();
+		settle(400);
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,two,one");
+
+		history.apply_filter("three", false);
+		drain();
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, whole);
+
+		history.lift_filter();
+		drain();
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,two,one");
+
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_collapsed_run_shows_only_its_tip_until_it_expands()
+{
+	try
+	{
+		var repo = collapse_repo();
+		var window = opened(repo, {"refs/heads/master", "refs/heads/low"});
+
+		collapse_item(window, "five", "Collapse 2 commits");
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,two,one");
+
+		collapse_item(window, "five", "Expand 2 commits");
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,four,three,two,one");
+
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_collapsed_tip_draws_a_ring_and_counts_its_hidden_commits()
+{
+	try
+	{
+		var repo = collapse_repo();
+		var window = opened(repo, {"refs/heads/master", "refs/heads/low"});
+		var view = window.history.paned.commit_list_view;
+		var lanes = window.history.paned.renderer_subject;
+		var tip = window.history.rows()[0];
+		var centre = (int)lanes.lane_centre(tip, tip.mylane);
+		var hex = line_hex(window, "five");
+		Gtk.TreeIter iter;
+
+		assert_cmpstr(row_pixel(window, 0, centre), CompareOperator.EQ, hex);
+
+		collapse_item(window, "five", "Collapse 2 commits");
+
+		assert_cmpstr(row_pixel(window, 0, centre), CompareOperator.NE, hex);
+		assert_cmpstr(row_pixel(window, 0, centre + (int)lanes.dot_width / 2 - 2), CompareOperator.EQ, hex);
+
+		assert_true(view.model.get_iter_first(out iter));
+		view.get_column(0).cell_set_cell_data(view.model, iter, false, false);
+
+		assert_cmpuint(lanes.folded, CompareOperator.EQ, 2);
+		assert_cmpstr(lanes.text, CompareOperator.EQ, "five");
+
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_a_collapsed_tip_keeps_its_count_when_its_subject_is_cut()
+{
+	try
+	{
+		var state = new Settings(Gitrlf.Config.APPLICATION_ID + ".state.window");
+		var repo = Repo.create();
+		var long_subject = "two " + string.nfill(400, 'x');
+
+		repo.commit("one");
+		repo.commit(long_subject);
+		repo.branch("low");
+		repo.commit("three");
+
+		state.set_value("size", new Variant("(ii)", 1180, 600));
+
+		var window = opened(repo, {"refs/heads/master", "refs/heads/low"});
+		var view = window.history.paned.commit_list_view;
+		var column = window.history.paned.column_subject;
+
+		collapse_item(window, long_subject, "Collapse 1 commit");
+
+		var row = row_of(window, long_subject);
+		var surface = drawn(view);
+		var end = ink_end(window, column, row);
+		var subject = 3 * 255;
+		var tail = 3 * 255;
+		Gdk.Rectangle area;
+		int x;
+		int y;
+
+		view.get_background_area(new Gtk.TreePath.from_indices(row), column, out area);
+		view.convert_bin_window_to_widget_coords(area.x, area.y, out x, out y);
+
+		for (var j = y; j < y + area.height; j++)
+		{
+			for (var i = x + end - 70; i <= x + end - 35; i++)
+			{
+				subject = int.min(subject, ink_of(pixel_at(surface, i, j)));
+			}
+
+			for (var i = x + end - 8; i <= x + end; i++)
+			{
+				tail = int.min(tail, ink_of(pixel_at(surface, i, j)));
+			}
+		}
+
+		assert_cmpint(end, CompareOperator.GT, area.width - 40);
+		assert_cmpint(tail, CompareOperator.GT, subject);
+
+		state.reset("size");
+		window.destroy();
 		repo.remove();
 	}
 	catch (Error e)
@@ -3311,6 +3548,37 @@ private static void test_click_that_closes_a_file_keeps_the_refs_and_the_list()
 		assert_false(((Gtk.Expander)label_with(window.history.diff_view, "c").get_ancestor(typeof(Gtk.Expander))).expanded);
 		assert_true(details_shown(window));
 		assert_false(only_details_shown(window));
+
+		window.destroy();
+		repo.remove();
+	}
+	catch (Error e)
+	{
+		Test.fail_printf("%s", e.message);
+	}
+}
+
+private static void test_collapse_all_folds_every_run_and_expand_all_opens_them()
+{
+	try
+	{
+		var repo = collapse_repo();
+		var window = opened(repo, {"refs/heads/master", "refs/heads/low"});
+
+		collapse_item(window, "three", "Collapse all");
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,two");
+
+		right_click(window, 0, 0, 200);
+
+		assert_false(menu_item("Collapse all").sensitive);
+		assert_true(menu_item("Expand all").sensitive);
+
+		((Gtk.Menu)menu_item("Expand all").get_parent()).popdown();
+		settle(100);
+		collapse_item(window, "two", "Expand all");
+
+		assert_cmpstr(subjects_of(window), CompareOperator.EQ, "five,four,three,two,one");
 
 		window.destroy();
 		repo.remove();

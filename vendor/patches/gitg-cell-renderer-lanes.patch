@@ -1,18 +1,22 @@
 --- a/libgitg/gitg-cell-renderer-lanes.vala
 +++ b/libgitg/gitg-cell-renderer-lanes.vala
-@@ -23,11 +23,19 @@
+@@ -23,11 +23,23 @@
  	{
  		public Commit? commit { get; set; }
  		public Commit? next_commit { get; set; }
 +		public Commit? prev_commit { get; set; }
  		public uint lane_width { get; set; default = 16; }
  		public uint dot_width { get; set; default = 10; }
++		public uint folded { get; set; }
  		public unowned SList<Ref> labels { get; set; }
  
 +		private const string CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 +		private const double CLEARANCE = 2.0;
 +		private const double LINE_WIDTH = 2.0;
 +
++		private Pango.Layout? d_count;
++		private int d_count_x;
++		private int d_count_y;
  		private int d_last_height;
 +		private uint d_gap;
 +		private int d_indent;
@@ -20,13 +24,15 @@
  
  		private delegate double DirectionFunc(double i);
  
-@@ -56,10 +64,86 @@
+@@ -56,10 +68,86 @@
  			}
  		}
  
 -		private uint total_width(Gtk.Widget widget)
 +		private uint lane_gap
-+		{
+ 		{
+-			return num_visible_lanes * lane_width +
+-			       LabelRenderer.width(widget, font_desc, labels);
 +			get { return d_gap > 0 ? d_gap : lane_width; }
 +		}
 +
@@ -70,9 +76,7 @@
 +		}
 +
 +		private void measure_gap(Gtk.Widget widget)
- 		{
--			return num_visible_lanes * lane_width +
--			       LabelRenderer.width(widget, font_desc, labels);
++		{
 +			var font = widget.get_pango_context().get_font_description().copy();
 +			font.merge(font_desc, true);
 +
@@ -110,26 +114,101 @@
  		}
  
  		public override void get_preferred_width(Gtk.Widget widget,
-@@ -68,12 +152,13 @@
+@@ -68,12 +156,90 @@
  		{
  			base.get_preferred_width(widget, out minimum_width, out natural_width);
  
 -			var w = (int)total_width(widget);
 +			measure_gap(widget);
- 
--			if (w > minimum_width)
--			{
--				minimum_width = w;
--			}
++
 +			var offset = (int)text_offset(widget);
 +			var reach = (int)lanes_end;
 +
++			var count = count_layout(widget);
++			var room = 0;
++
++			if (count != null)
++			{
++				count.get_pixel_size(out room, null);
++			}
++
 +			minimum_width = int.max(minimum_width, int.max(offset, reach));
-+			natural_width = int.max(natural_width + offset, reach);
++			natural_width = int.max(natural_width + offset + room, reach);
++		}
++
++		/**
++		 * Gives the layout of the grey count of folded commits, after two
++		 * spaces, or null when no commit is folded under this row.
++		 */
++		private Pango.Layout? count_layout(Gtk.Widget widget)
++		{
++			if (folded == 0)
++			{
++				return null;
++			}
++
++			var font = widget.get_pango_context().get_font_description().copy();
++			font.merge(font_desc, true);
++			font.set_weight(Pango.Weight.NORMAL);
+ 
+-			if (w > minimum_width)
++			var layout = widget.create_pango_layout(null);
++			layout.set_font_description(font);
++			layout.set_markup("  <span alpha=\"55%%\">+%u</span>".printf(folded), -1);
++
++			return layout;
++		}
++
++		private void draw_count(Cairo.Context context, Gtk.Widget widget,
++		                        Gtk.CellRendererState flags)
++		{
++			var style = widget.get_style_context();
++
++			style.save();
++			style.set_state(get_state(widget, flags));
++			style.render_layout(context, d_count_x, d_count_y, d_count);
++			style.restore();
++		}
++
++		/**
++		 * Keeps the room of the count at the end of @text_area and
++		 * @text_cell_area, and puts the count right after the subject.
++		 */
++		private void place_count(Gtk.Widget widget, bool rtl,
++		                         ref Gdk.Rectangle text_area,
++		                         ref Gdk.Rectangle text_cell_area)
++		{
++			int count_width;
++			int count_height;
++			int minimum;
++			int natural;
++
++			d_count.get_pixel_size(out count_width, out count_height);
++			base.get_preferred_width(widget, out minimum, out natural);
++
++			var room = int.max(text_cell_area.width - count_width, 0);
++			var shown = int.min(natural, room) - (int)xpad;
++
++			text_area.width -= count_width;
++			text_cell_area.width = room;
++
++			if (rtl)
++			{
++				text_area.x += count_width;
++				text_cell_area.x += count_width;
++				d_count_x = text_cell_area.x + room - shown - count_width;
++			}
++			else
+ 			{
+-				minimum_width = w;
++				d_count_x = text_cell_area.x + shown;
+ 			}
++
++			d_count_y = text_cell_area.y + (text_cell_area.height - count_height) / 2;
  		}
  
  		private void draw_arrow(Cairo.Context context,
-@@ -81,11 +166,10 @@
+@@ -81,11 +247,10 @@
  		                        uint          laneidx,
  		                        bool          top)
  		{
@@ -143,7 +222,7 @@
  
  			context.move_to(xpos - q, ypos + (top ? q : -q));
  			context.line_to(xpos, ypos);
-@@ -120,9 +204,30 @@
+@@ -120,9 +285,30 @@
  			}
  		}
  
@@ -174,7 +253,7 @@
  		                             DirectionFunc f,
  		                             double        yoffset)
  		{
-@@ -132,7 +237,6 @@
+@@ -132,7 +318,6 @@
  			}
  
  			int to = 0;
@@ -182,7 +261,7 @@
  			double ch = area.height / 2.0;
  
  			foreach (var lane in commit.get_lanes())
-@@ -143,13 +247,13 @@
+@@ -143,13 +328,13 @@
  					continue;
  				}
  
@@ -201,7 +280,7 @@
  					double y1 = area.y + yoffset * ch;
  					double y2 = area.y + (yoffset + 1) * ch;
  					double y3 = area.y + (yoffset + 2) * ch;
-@@ -167,21 +271,21 @@
+@@ -167,21 +352,21 @@
  		                            Gdk.Rectangle area,
  		                            DirectionFunc f)
  		{
@@ -226,7 +305,7 @@
  			context.set_line_cap(Cairo.LineCap.ROUND);
  
  			context.save();
-@@ -197,15 +301,11 @@
+@@ -197,15 +382,11 @@
  		                            Gdk.Rectangle area,
  		                            DirectionFunc f)
  		{
@@ -244,7 +323,7 @@
  			            area.y + area.height / 2.0,
  			            radius,
  			            0,
-@@ -229,7 +329,7 @@
+@@ -229,7 +410,7 @@
  		{
  			int offset;
  
@@ -253,7 +332,7 @@
  
  			var rtl = (widget.get_style_context().get_state() & Gtk.StateFlags.DIR_RTL) != 0;
  
-@@ -240,7 +340,7 @@
+@@ -240,7 +421,7 @@
  
  			context.save();
  			context.translate(offset, 0);
@@ -262,7 +341,37 @@
  			context.restore();
  		}
  
-@@ -283,38 +383,79 @@
+@@ -264,9 +445,29 @@
+ 				f = (a) => a;
+ 			}
+ 
++			if (folded > 0)
++			{
++				context.push_group();
++			}
++
+ 			draw_paths(context, area, f);
+ 			draw_indicator(context, area, f);
+ 
++			if (folded > 0)
++			{
++				context.save();
++				context.set_operator(Cairo.Operator.DEST_OUT);
++				context.arc(area.x + f(lane_centre(commit, commit.mylane)),
++				            area.y + area.height / 2.0,
++				            dot_width / 2.0 - LINE_WIDTH,
++				            0,
++				            2 * Math.PI);
++				context.fill();
++				context.restore();
++				context.pop_group_to_source();
++				context.paint();
++			}
++
+ 			context.restore();
+ 		}
+ 
+@@ -283,38 +484,97 @@
  
  			d_last_height = area.height;
  
@@ -287,6 +396,13 @@
 +
 +				narea.width -= tw;
 +				ncell_area.width -= tw;
++
++				d_count = count_layout(widget);
++
++				if (d_count != null)
++				{
++					place_count(widget, rtl, ref narea, ref ncell_area);
++				}
 +
  				context.save();
  
@@ -327,8 +443,15 @@
  
 -			if (rtl == (Pango.find_base_dir(text, -1) != Pango.Direction.RTL))
 +			base.render(context, widget, narea, ncell_area, flags);
-+		}
 +
++			if (commit != null && d_count != null)
+ 			{
+-				xalign = 1.0f;
++				draw_count(context, widget, flags);
+ 			}
++		}
+ 
+-			base.render(context, widget, narea, ncell_area, flags);
 +		private void cut_clearance(Cairo.Context         context,
 +		                           Gtk.Widget            widget,
 +		                           Gdk.Rectangle         area,
@@ -340,23 +463,26 @@
 +			draw_labels(context, widget, area);
 +
 +			for (var dy = -CLEARANCE; dy <= CLEARANCE; dy++)
- 			{
--				xalign = 1.0f;
++			{
 +				for (var dx = -CLEARANCE; dx <= CLEARANCE; dx++)
 +				{
 +					context.save();
 +					context.translate(dx, dy);
 +					base.render(context, widget, text_area, text_cell_area,
 +					            flags);
++
++					if (d_count != null)
++					{
++						draw_count(context, widget, flags);
++					}
++
 +					context.restore();
 +				}
- 			}
--
--			base.render(context, widget, narea, ncell_area, flags);
++			}
  		}
  
  		public Ref? get_ref_at_pos(Gtk.Widget widget,
-@@ -323,7 +464,7 @@
+@@ -323,7 +583,7 @@
  		                           out int    hot_x)
  		{
  			var rtl = (widget.get_style_context().get_state() & Gtk.StateFlags.DIR_RTL) != 0;

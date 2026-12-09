@@ -26,12 +26,16 @@ namespace Gitg
 		public Commit? prev_commit { get; set; }
 		public uint lane_width { get; set; default = 16; }
 		public uint dot_width { get; set; default = 10; }
+		public uint folded { get; set; }
 		public unowned SList<Ref> labels { get; set; }
 
 		private const string CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 		private const double CLEARANCE = 2.0;
 		private const double LINE_WIDTH = 2.0;
 
+		private Pango.Layout? d_count;
+		private int d_count_x;
+		private int d_count_y;
 		private int d_last_height;
 		private uint d_gap;
 		private int d_indent;
@@ -157,8 +161,85 @@ namespace Gitg
 			var offset = (int)text_offset(widget);
 			var reach = (int)lanes_end;
 
+			var count = count_layout(widget);
+			var room = 0;
+
+			if (count != null)
+			{
+				count.get_pixel_size(out room, null);
+			}
+
 			minimum_width = int.max(minimum_width, int.max(offset, reach));
-			natural_width = int.max(natural_width + offset, reach);
+			natural_width = int.max(natural_width + offset + room, reach);
+		}
+
+		/**
+		 * Gives the layout of the grey count of folded commits, after two
+		 * spaces, or null when no commit is folded under this row.
+		 */
+		private Pango.Layout? count_layout(Gtk.Widget widget)
+		{
+			if (folded == 0)
+			{
+				return null;
+			}
+
+			var font = widget.get_pango_context().get_font_description().copy();
+			font.merge(font_desc, true);
+			font.set_weight(Pango.Weight.NORMAL);
+
+			var layout = widget.create_pango_layout(null);
+			layout.set_font_description(font);
+			layout.set_markup("  <span alpha=\"55%%\">+%u</span>".printf(folded), -1);
+
+			return layout;
+		}
+
+		private void draw_count(Cairo.Context context, Gtk.Widget widget,
+		                        Gtk.CellRendererState flags)
+		{
+			var style = widget.get_style_context();
+
+			style.save();
+			style.set_state(get_state(widget, flags));
+			style.render_layout(context, d_count_x, d_count_y, d_count);
+			style.restore();
+		}
+
+		/**
+		 * Keeps the room of the count at the end of @text_area and
+		 * @text_cell_area, and puts the count right after the subject.
+		 */
+		private void place_count(Gtk.Widget widget, bool rtl,
+		                         ref Gdk.Rectangle text_area,
+		                         ref Gdk.Rectangle text_cell_area)
+		{
+			int count_width;
+			int count_height;
+			int minimum;
+			int natural;
+
+			d_count.get_pixel_size(out count_width, out count_height);
+			base.get_preferred_width(widget, out minimum, out natural);
+
+			var room = int.max(text_cell_area.width - count_width, 0);
+			var shown = int.min(natural, room) - (int)xpad;
+
+			text_area.width -= count_width;
+			text_cell_area.width = room;
+
+			if (rtl)
+			{
+				text_area.x += count_width;
+				text_cell_area.x += count_width;
+				d_count_x = text_cell_area.x + room - shown - count_width;
+			}
+			else
+			{
+				d_count_x = text_cell_area.x + shown;
+			}
+
+			d_count_y = text_cell_area.y + (text_cell_area.height - count_height) / 2;
 		}
 
 		private void draw_arrow(Cairo.Context context,
@@ -364,8 +445,28 @@ namespace Gitg
 				f = (a) => a;
 			}
 
+			if (folded > 0)
+			{
+				context.push_group();
+			}
+
 			draw_paths(context, area, f);
 			draw_indicator(context, area, f);
+
+			if (folded > 0)
+			{
+				context.save();
+				context.set_operator(Cairo.Operator.DEST_OUT);
+				context.arc(area.x + f(lane_centre(commit, commit.mylane)),
+				            area.y + area.height / 2.0,
+				            dot_width / 2.0 - LINE_WIDTH,
+				            0,
+				            2 * Math.PI);
+				context.fill();
+				context.restore();
+				context.pop_group_to_source();
+				context.paint();
+			}
 
 			context.restore();
 		}
@@ -405,6 +506,13 @@ namespace Gitg
 				narea.width -= tw;
 				ncell_area.width -= tw;
 
+				d_count = count_layout(widget);
+
+				if (d_count != null)
+				{
+					place_count(widget, rtl, ref narea, ref ncell_area);
+				}
+
 				context.save();
 
 				Gdk.cairo_rectangle(context, area);
@@ -433,6 +541,11 @@ namespace Gitg
 			}
 
 			base.render(context, widget, narea, ncell_area, flags);
+
+			if (commit != null && d_count != null)
+			{
+				draw_count(context, widget, flags);
+			}
 		}
 
 		private void cut_clearance(Cairo.Context         context,
@@ -453,6 +566,12 @@ namespace Gitg
 					context.translate(dx, dy);
 					base.render(context, widget, text_area, text_cell_area,
 					            flags);
+
+					if (d_count != null)
+					{
+						draw_count(context, widget, flags);
+					}
+
 					context.restore();
 				}
 			}

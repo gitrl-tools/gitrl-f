@@ -39,6 +39,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 	private Gtk.CheckButton[] d_choice_boxes;
 	private Gtk.RadioButton[] d_choice_buttons;
 	private bool d_choosing;
+	private Gee.Set<Ggit.OId> d_collapsed = History.id_set();
 	private BranchColours? d_colours;
 	private Ggit.Diff? d_combined;
 	private string? d_combined_key;
@@ -96,6 +97,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 	private bool[] d_regexes;
 	private bool d_remember;
 	private Gitg.Repository? d_repository;
+	private Gee.Map<Ggit.OId, Gee.List<Ggit.OId>> d_runs = History.id_map<Gee.List<Ggit.OId>>();
 	private Cancellable? d_search;
 	private Settings d_settings;
 	private Gtk.SearchBar d_search_bar;
@@ -724,6 +726,69 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		});
 		item.show();
 		d_copy_menu.add(item);
+	}
+
+	private void add_collapse_items(Ggit.OId commit)
+	{
+		if (d_runs.is_empty || searching())
+		{
+			return;
+		}
+
+		d_copy_menu.add_separator();
+
+		if (d_runs.has_key(commit))
+		{
+			var count = d_runs[commit].size;
+			var collapsed = commit in d_collapsed;
+			var caption = collapsed ? ngettext("Expand %d commit", "Expand %d commits", count)
+			                   : ngettext("Collapse %d commit", "Collapse %d commits", count);
+			var item = new Gtk.MenuItem.with_label(caption.printf(count));
+
+			item.activate.connect(() => {
+				if (collapsed)
+				{
+					d_collapsed.remove(commit);
+				}
+				else
+				{
+					d_collapsed.add(commit);
+				}
+
+				fold_changed();
+			});
+			item.show();
+			d_copy_menu.add(item);
+		}
+
+		var open = false;
+		var shut = false;
+
+		foreach (var tip in d_runs.keys)
+		{
+			open = open || !(tip in d_collapsed);
+			shut = shut || tip in d_collapsed;
+		}
+
+		var all = new Gtk.MenuItem.with_label(_("Collapse all"));
+
+		all.sensitive = open;
+		all.activate.connect(() => {
+			d_collapsed.add_all(d_runs.keys);
+			fold_changed();
+		});
+		all.show();
+		d_copy_menu.add(all);
+
+		var none = new Gtk.MenuItem.with_label(_("Expand all"));
+
+		none.sensitive = shut;
+		none.activate.connect(() => {
+			d_collapsed.remove_all(d_runs.keys);
+			fold_changed();
+		});
+		none.show();
+		d_copy_menu.add(none);
 	}
 
 	private void add_compare_item(owned Gitg.Commit[] picked)
@@ -1671,6 +1736,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 
 		d_copy_menu.add_copy(copy_hashes, hashes(commits));
 		add_hide_item(commit.get_id());
+		add_collapse_items(commit.get_id());
 		d_copy_menu.add_separator();
 		add_holders_item(commit.get_id());
 		add_first_tag_item(commit.get_id());
@@ -1829,6 +1895,17 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		column.fixed_width = total;
 	}
 
+	private void fold_changed()
+	{
+		remember();
+		show_ticks();
+	}
+
+	private uint folded(Ggit.OId tip)
+	{
+		return !searching() && tip in d_collapsed && d_runs.has_key(tip) ? d_runs[tip].size : 0;
+	}
+
 	private bool follows()
 	{
 		return d_repository != null && d_paths.length > 0 && !d_files_regex && Filter.is_one_file(d_repository, pathspec());
@@ -1870,7 +1947,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 
 	private void go_to(Ggit.OId id, string hidden)
 	{
-		if (d_model.path_from_commit(id) != null)
+		if (d_model.path_from_commit(id) != null || unfold(id))
 		{
 			select(id);
 			return;
@@ -2080,6 +2157,21 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		}
 	}
 
+	private Gee.Set<Ggit.OId> labelled()
+	{
+		var found = History.id_set();
+
+		foreach (var reference in d_refs)
+		{
+			if (d_ticks.contains(reference.name))
+			{
+				found.add(reference.target);
+			}
+		}
+
+		return found;
+	}
+
 	private void lanes_data_func(Gtk.CellLayout layout, Gtk.CellRenderer cell, Gtk.TreeModel model, Gtk.TreeIter iter)
 	{
 		var lanes = (Gitg.CellRendererLanes)cell;
@@ -2112,6 +2204,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		lanes.next_commit = next_commit;
 		lanes.prev_commit = prev_commit;
 		lanes.labels = d_labels;
+		lanes.folded = folded(commit.get_id());
 		embolden(cell, commit);
 
 		if (!d_query.is_empty)
@@ -2597,6 +2690,7 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		d_refs = refs;
 		d_ticks = resolved;
 		d_hidden_lines = d_remember ? remembered_lines(repository) : new Gee.ArrayList<Gee.Set<string>>();
+		d_collapsed = d_remember ? remembered_runs(repository) : History.id_set();
 		colour_branches();
 
 		try
@@ -3021,6 +3115,25 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 
 		hidden.insert_value(d_repository.get_location().get_path(), lines.end());
 		d_state.set_value("hidden-lines", hidden.end());
+
+		var targets = History.id_set();
+		var tips = new string[0];
+		var collapsed = new VariantDict(d_state.get_value("collapsed-runs"));
+
+		foreach (var reference in d_refs)
+		{
+			targets.add(reference.target);
+		}
+
+		d_collapsed.retain_all(targets);
+
+		foreach (var tip in d_collapsed)
+		{
+			tips += tip.to_string();
+		}
+
+		collapsed.insert_value(d_repository.get_location().get_path(), new Variant.strv(tips));
+		d_state.set_value("collapsed-runs", collapsed.end());
 	}
 
 	private Gee.Set<string> remembered(Gitg.Repository repository, Gee.List<Ref> refs) throws TicksError
@@ -3060,6 +3173,24 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		}
 
 		return lines;
+	}
+
+	private Gee.Set<Ggit.OId> remembered_runs(Gitg.Repository repository)
+	{
+		var tips = History.id_set();
+		var saved = new VariantDict(d_state.get_value("collapsed-runs")).lookup_value(repository.get_location().get_path(), VariantType.STRING_ARRAY);
+
+		if (saved == null)
+		{
+			return tips;
+		}
+
+		foreach (var tip in saved.get_strv())
+		{
+			tips.add(new Ggit.OId.from_string(tip));
+		}
+
+		return tips;
 	}
 
 	private void reveal(Ggit.OId id)
@@ -3207,9 +3338,19 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 		});
 	}
 
+	private bool searching()
+	{
+		return messages_apply() || changes_apply() || d_lines != null;
+	}
+
 	private void select(Ggit.OId id)
 	{
 		var path = d_model.path_from_commit(id);
+
+		if (path == null && unfold(id))
+		{
+			path = d_model.path_from_commit(id);
+		}
 
 		if (path == null)
 		{
@@ -3729,9 +3870,11 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 
 	private void show_query(SearchQuery query)
 	{
+		var was = searching();
+
 		d_query = query;
 
-		if (narrow_key() != d_narrow_key)
+		if (narrow_key() != d_narrow_key || (searching() != was && !d_collapsed.is_empty))
 		{
 			show_ticks();
 		}
@@ -3773,7 +3916,32 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 				}
 			}
 
-			rows = history.tick(tips, History.mainline(d_repository, d_settings.get_boolean("mainline-head")), d_colours.of_tips(d_refs, d_ticks), d_colours.head_of(d_ticks));
+			var mainline = History.mainline(d_repository, d_settings.get_boolean("mainline-head"));
+			var colours = d_colours.of_tips(d_refs, d_ticks);
+			var head = d_colours.head_of(d_ticks);
+
+			rows = history.tick(tips, mainline, colours, head);
+			d_runs = history.runs(rows, labelled());
+
+			var left = History.id_set();
+
+			foreach (var commit in rows)
+			{
+				left.add(commit.get_id());
+			}
+
+			foreach (var tip in d_collapsed)
+			{
+				if (folded(tip) > 0)
+				{
+					left.remove_all(d_runs[tip]);
+				}
+			}
+
+			if (left.size < rows.length)
+			{
+				rows = new History.filtered(history, left, d_refs).tick(tips, mainline, colours, head);
+			}
 
 			if (d_colours.keep())
 			{
@@ -4181,6 +4349,21 @@ public class HistoryActivity : Object, GitgExt.UIElement, GitgExt.Activity, Gitg
 	private SearchQuery typed_query()
 	{
 		return new SearchQuery(d_typed[SearchChoice.MESSAGES].strip(), d_cases[SearchChoice.MESSAGES], d_regexes[SearchChoice.MESSAGES]);
+	}
+
+	private bool unfold(Ggit.OId id)
+	{
+		foreach (var tip in d_collapsed)
+		{
+			if (d_runs.has_key(tip) && id in d_runs[tip])
+			{
+				d_collapsed.remove(tip);
+				fold_changed();
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private History? unlimited_history()
